@@ -928,6 +928,39 @@ button { border: 0; }
 .dsq-team-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.55); margin-right: 2px; }
 .dsq-team-dot.is-red { background: #e77967; }
 .dsq-team-dot.is-blue { background: #4b9fab; }
+.dsq-render-host, .dsq-canvas-host { position: absolute; inset: 0; }
+.dsq-render-host { overflow: hidden; }
+.dsq-canvas-host { touch-action: none; outline: none; cursor: grab; }
+.dsq-canvas-host:focus-visible { box-shadow: inset 0 0 0 3px rgba(255, 215, 110, 0.8); }
+.dsq-canvas-host .bt-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dsq-camera-controls {
+  position: absolute;
+  top: 66px;
+  right: 14px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid rgba(255, 248, 220, 0.38);
+  border-radius: 14px;
+  background: rgba(27, 64, 51, 0.7);
+  backdrop-filter: blur(8px);
+}
+.dsq-camera-controls button {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  color: #fff5d6;
+  background: rgba(255,255,255,0.09);
+  cursor: pointer;
+}
+.dsq-camera-controls button:hover { background: rgba(255,255,255,0.2); }
 .dsq-board-host {
   position: absolute;
   inset: 0;
@@ -1033,19 +1066,43 @@ button { border: 0; }
 }
 .dsq-rank-list b { color: #ffe08a; font-size: 15px; }
 .dsq-result {
-  background: rgba(12, 39, 32, 0.79);
-  background-image: radial-gradient(circle at 50% 35%, rgba(255, 217, 119, 0.14), transparent 36%);
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 16px 72px;
+  pointer-events: none;
 }
+.dsq-result-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92vw, 520px);
+  padding: 16px 22px;
+  border: 1px solid rgba(255, 231, 161, 0.35);
+  border-radius: 22px;
+  text-align: center;
+  background: rgba(15, 50, 40, 0.88);
+  box-shadow: 0 16px 42px rgba(22, 48, 36, 0.32);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+.dsq-result h2 { display: flex; align-items: center; gap: 8px; margin: 0; color: #ffe4a8; font-size: 23px; }
+.dsq-result p { margin: 0; color: #d8dbc4; }
 .dsq-result-wreath {
   display: grid;
   place-items: center;
-  width: 82px;
-  height: 82px;
+  width: 56px;
+  height: 56px;
+  margin-top: -42px;
   color: #315b47;
   border-radius: 50%;
   background: #ffe08a;
-  border: 7px solid #9db773;
-  box-shadow: 0 0 0 8px rgba(255, 224, 138, 0.12);
+  border: 5px solid #9db773;
+  box-shadow: 0 0 0 6px rgba(255, 224, 138, 0.12);
   transform: rotate(-8deg);
 }
 
@@ -1061,6 +1118,8 @@ button { border: 0; }
   .dsq-topbar .bt-game-title { font-size: 13px; }
   .dsq-standings { gap: 8px; font-size: 11px; }
   .dsq-board-host { padding: 66px 8px 58px; }
+  .dsq-camera-controls { top: 62px; right: 8px; padding: 5px; gap: 4px; }
+  .dsq-camera-controls button { width: 30px; height: 30px; }
   .dsq-status { top: 10px; padding: 7px 12px; font-size: 12px; }
   .dsq-rules { bottom: max(8px, env(safe-area-inset-bottom)); }
   .dsq-rules summary { min-height: 36px; padding: 7px 13px; font-size: 12px; }
@@ -1073,6 +1132,11 @@ button { border: 0; }
   .dsq-topbar .bt-game-title { font-size: 12px; }
   .dsq-standings { font-size: 11px; flex-wrap: nowrap; }
   .dsq-board-host { padding: 42px 120px 10px; }
+  .dsq-camera-controls { top: 42px; right: 8px; flex-direction: row; }
+  .dsq-result { align-items: center; padding: 8px 110px; }
+  .dsq-result-card { padding: 10px 18px; }
+  .dsq-result-wreath { display: none; }
+  .dsq-result h2 { font-size: 18px; }
   .dsq-status { top: 5px; padding: 5px 12px; font-size: 11px; white-space: nowrap; }
   .dsq-rules { left: auto; right: 8px; bottom: 8px; transform: none; max-width: 290px; }
   .dsq-rules summary { min-height: 32px; padding: 5px 10px; font-size: 11px; }

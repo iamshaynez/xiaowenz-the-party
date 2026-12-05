@@ -193,6 +193,7 @@ export class TabletopRenderer {
   private animationFrame = 0;
   private disposed = false;
   private lastFrameAt = 0;
+  private frameIntervalMs = 1_000 / 30;
 
   constructor(
     private readonly container: HTMLElement,
@@ -223,6 +224,7 @@ export class TabletopRenderer {
     if (/swiftshader|llvmpipe|software|basic render/i.test(rendererName)) {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
+      this.frameIntervalMs = 1_000 / 8;
     }
     this.renderer.domElement.className = 'bt-canvas';
     this.renderer.domElement.dataset.testid = testId;
@@ -258,8 +260,7 @@ export class TabletopRenderer {
   private readonly frame = (frameAt: number) => {
     if (this.disposed) return;
     this.animationFrame = requestAnimationFrame(this.frame);
-    const interval = 1_000 / 30;
-    if (frameAt - this.lastFrameAt < interval) return;
+    if (frameAt - this.lastFrameAt < this.frameIntervalMs) return;
     const deltaSeconds = Math.min(0.25, (frameAt - this.lastFrameAt) / 1_000);
     this.lastFrameAt = frameAt;
     if (document.hidden) return;

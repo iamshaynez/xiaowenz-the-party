@@ -179,3 +179,13 @@ WebGLRenderer 创建失败，或运行中触发 `webglcontextlost` 时，面板�
 ## 前端可测试性
 
 `PartyServices` 是浏览器适配器边界。UI 测试使用内存服务验证用户行为，生产服务则使用同源 `/api` 与 `/ws`。游戏组件不直接创建 WebSocket，方便独立测试与后续增加游戏。
+
+## 斗兽棋 3D 展示边界
+
+斗兽棋的规则状态机与协议保持版本 1。`DouShouQiPanel` 将同一公开视图传给 `DouShouQiCanvas`，后者创建本地 `DouShouQiWorld`；Three.js 模型、相机、选择、合法落点和动画都不进入房间快照，也不产生逐帧消息。`TabletopRenderer` 在真实硬件上以 30fps 为上限，在 SwiftShader/llvmpipe 等软件渲染下以 8fps、DPR 1 且关闭阴影，优先保证输入与规则响应。
+
+`moveAnimation.ts` 只读取公开 `lastMove / moveCount`。首次挂载和重复快照只同步终态；仅当 N→N+1 且前后棋盘完全吻合时播放移动/吃子动画，跨步或无法证明连续性时直接吸附。被吃棋子从 previous board 暂存到捕获动画结束，快速新动作会先安全收尾，`play-again` 归零时清空全部临时对象。当前协议没有 `movedAt` 或跨局 `matchId`，因此刷新后不恢复动画进度，也不补放历史。
+
+每种动物另有纯 `sampleDouShouQiAnimalInteraction` 风格通道：象抬鼻跺地、狮吼扑、虎挥爪、豹低姿连闪、狼迂回长嚎、犬摇尾扑玩、猫交替肉垫、鼠翻筋斗。通道只修改对应 rig 部件和固定容量特效，不复制计时器，也不改权威落点。身体朝向由独立 `heading` 控制，双方真实面对面；等级 Sprite 独立于 heading，按相机近侧定位，避免为了数字可读而让棋子统一朝向观众。
+
+每个 World 拥有自己的几何、材质、纹理和固定容量粒子池；移除棋子不等于释放共享资源，卸载时由唯一 owner 去重释放。Panel 的 `onFailure` 使用固定 `useCallback` 引用，避免倒计时或快照重建 WebGL。初始化失败和运行中上下文丢失都切换现有 SVG 棋盘，并直接从最新权威快照继续操作。

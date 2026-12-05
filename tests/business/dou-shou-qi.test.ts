@@ -349,6 +349,30 @@ describe('斗兽棋 · 胜负、重开与恢复', () => {
     expect(view(state).board[3]?.id).toBe('0:lion');
   });
 
+  it('狮子可在完整对局中纵跳河流吃狼，再转入兽穴获胜', () => {
+    const state = createGame();
+    const play = (playerId: string, from: number, to: number) => {
+      douShouQiGame.act(state, { ...context(playerId), action: { type: 'move-animal', from, to } });
+    };
+    play(PLAYERS[0]!, 48, 41);
+    play(PLAYERS[1]!, 0, 1);
+    const lionPath = [55, 48, 47, 19, 18, 17, 10, 3];
+    let lionFrom = 62;
+    let fillerFrom = 1;
+    for (let index = 0; index < lionPath.length; index += 1) {
+      const lionTo = lionPath[index]!;
+      play(PLAYERS[0]!, lionFrom, lionTo);
+      lionFrom = lionTo;
+      if (index === lionPath.length - 1) continue;
+      const fillerTo = fillerFrom === 0 ? 1 : 0;
+      play(PLAYERS[1]!, fillerFrom, fillerTo);
+      fillerFrom = fillerTo;
+    }
+    expect(view(state).phase).toBe('finished');
+    expect(view(state).moveCount).toBe(17);
+    expect(view(state).winReason).toBe('den');
+  });
+
   it('只有房主能在终局再来一局，所有赛事状态完整重置', () => {
     const state = emptyGame();
     put(state, 0, 'rat', [3, 1]);

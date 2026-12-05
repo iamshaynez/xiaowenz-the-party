@@ -1,17 +1,28 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
+import { cellToWorld, douShouQiCameraFraming, toDisplayPoint } from '../../apps/web/src/components/dou-shou-qi/boardGeometry';
 
 // 棋牌室 E2E：桌面游戏在真实 Chromium 下完整走通；五子棋/斗地主走 WebGL，飞行棋与德州扑克走 2D SVG。
 // 只断言稳定阶段（回合归属、终局名次、持久按钮），不绑定瞬时动画文案。
 
-async function newPlayer(browser: Browser, mobile = true) {
+async function newPlayer(browser: Browser, mobile = true, disableWebGL = false, recordVideo = false) {
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 },
     isMobile: mobile,
     hasTouch: mobile,
     deviceScaleFactor: mobile ? 2 : 1,
+    ...(recordVideo ? { recordVideo: { dir: 'artifacts/dou-shou-qi-video', size: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } } } : {}),
   });
+  if (disableWebGL) {
+    await context.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+        if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') return null;
+        return Reflect.apply(original, this, [type, ...args]) as RenderingContext | null;
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+  }
   const page = await context.newPage();
   return { context, page };
 }
@@ -23,8 +34,8 @@ async function join(page: Page, code: string, nickname: string) {
   await expect(page.getByRole('heading', { name: '人都到齐了吗？' })).toBeVisible();
 }
 
-async function openRoom(browser: Browser, gameName: RegExp, joins: number) {
-  const owner = await newPlayer(browser, false);
+async function openRoom(browser: Browser, gameName: RegExp, joins: number, disableWebGL = false, recordVideo = false) {
+  const owner = await newPlayer(browser, false, disableWebGL, recordVideo);
   await owner.page.goto('/');
   await owner.page.getByRole('button', { name: '创建派对' }).click();
   await owner.page.getByLabel('你的昵称').fill('房主小文');
@@ -33,7 +44,7 @@ async function openRoom(browser: Browser, gameName: RegExp, joins: number) {
   const code = (await owner.page.locator('.room-code__value').textContent())!;
   const guests: Array<{ context: Awaited<ReturnType<typeof newPlayer>>['context']; page: Page }> = [];
   for (let index = 0; index < joins; index += 1) {
-    const guest = await newPlayer(browser);
+    const guest = await newPlayer(browser, true, disableWebGL);
     await join(guest.page, code, `玩家${index + 2}`);
     guests.push(guest);
   }
@@ -225,89 +236,163 @@ test('德州扑克：双浏览器弃牌收池、结算与再来一局', async ({
   }
 });
 
-test('斗兽棋：双浏览器完整入穴对局、刷新恢复、重开与回大厅', async ({ browser }) => {
-  test.setTimeout(300_000);
+function projectDouShouQiCell(index: number, ownSeat: 0 | 1, rect: { x: number; y: number; width: number; height: number }) {
+  const framing = douShouQiCameraFraming(ownSeat, rect.width / rect.height);
+  const position = {
+    x: Math.cos(framing.yaw) * Math.cos(framing.pitch) * framing.distance,
+    y: framing.focusY + Math.sin(framing.pitch) * framing.distance,
+    z: Math.sin(framing.yaw) * Math.cos(framing.pitch) * framing.distance,
+  };
+  const normalize = (vector: { x: number; y: number; z: number }) => {
+    const length = Math.hypot(vector.x, vector.y, vector.z);
+    return { x: vector.x / length, y: vector.y / length, z: vector.z / length };
+  };
+  const cross = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ({
+    x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x,
+  });
+  const dot = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const forward = normalize({ x: -position.x, y: framing.focusY - position.y, z: -position.z });
+  const right = normalize(cross(forward, { x: 0, y: 1, z: 0 }));
+  const up = cross(right, forward);
+  const cell = cellToWorld(index, ownSeat);
+  const relative = { x: cell.x - position.x, y: 0.24 - position.y, z: cell.z - position.z };
+  const depth = dot(relative, forward);
+  const tangent = Math.tan((framing.fov * Math.PI / 180) * 0.5);
+  const projected = {
+    x: dot(relative, right) / (depth * tangent * (rect.width / rect.height)),
+    y: dot(relative, up) / (depth * tangent),
+  };
+  return { x: rect.x + (projected.x + 1) * 0.5 * rect.width, y: rect.y + (1 - projected.y) * 0.5 * rect.height };
+}
+
+async function moveDouShouQiCursor(page: Page, target: number) {
+  const host = page.getByTestId('dsq-3d-host');
+  const ownSeat: 0 | 1 = Number(await host.getAttribute('data-own-seat')) === 1 ? 1 : 0;
+  for (let guard = 0; guard < 30; guard += 1) {
+    const current = Number(await host.getAttribute('data-cursor-index'));
+    if (current === target) return;
+    const from = toDisplayPoint(current, ownSeat);
+    const to = toDisplayPoint(target, ownSeat);
+    const key = from.x < to.x ? 'ArrowRight' : from.x > to.x ? 'ArrowLeft' : from.y < to.y ? 'ArrowDown' : 'ArrowUp';
+    await host.press(key);
+    await expect.poll(() => host.getAttribute('data-cursor-index')).not.toBe(String(current));
+  }
+  throw new Error(`3D 光标无法到达 ${target}`);
+}
+
+async function playDouShouQi3DMove(page: Page, from: number, to: number, finishes = false) {
+  const host = page.getByTestId('dsq-3d-host');
+  await expect(page.locator('.dsq-status')).toContainText('轮到你了', { timeout: 30_000 });
+  const beforeSeat = await host.getAttribute('data-turn-seat');
+  await moveDouShouQiCursor(page, from);
+  await host.press('Enter');
+  try {
+    await expect(host).toHaveAttribute('data-selected-index', String(from));
+  } catch {
+    const status = await page.locator('.dsq-status').innerText();
+    const feedback = (await page.locator('body').innerText()).slice(-500);
+    throw new Error(`选子 ${from} 失败，move=${await host.getAttribute('data-move-count')}，${status}，${feedback}`);
+  }
+  await moveDouShouQiCursor(page, to);
+  await host.press('Enter');
+  if (finishes) await expect(host).toHaveAttribute('data-phase', 'finished', { timeout: 10_000 });
+  else await expect(host).toHaveAttribute('data-turn-seat', beforeSeat === '0' ? '1' : '0', { timeout: 10_000 });
+}
+
+async function playDouShouQiFallbackMove(page: Page, from: number, to: number, finishes = false) {
+  const board = page.getByTestId('dsq-board');
+  await expect(page.locator('.dsq-status')).toContainText('轮到你了', { timeout: 30_000 });
+  const beforeSeat = await board.getAttribute('data-turn-seat');
+  await page.locator(`[data-testid="dsq-cell"][data-index="${from}"]`).click();
+  await expect(page.locator(`[data-testid="dsq-cell"][data-index="${from}"]`)).toHaveAttribute('data-selected', 'true');
+  await page.locator(`[data-testid="dsq-cell"][data-index="${to}"]`).click();
+  if (finishes) await expect(board).toHaveAttribute('data-phase', 'finished', { timeout: 10_000 });
+  else await expect(board).toHaveAttribute('data-turn-seat', beforeSeat === '0' ? '1' : '0', { timeout: 10_000 });
+}
+
+async function loseDouShouQiWebGL(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="dou-shou-qi-canvas"]');
+    const gl = canvas?.getContext('webgl2') ?? canvas?.getContext('webgl');
+    const extension = gl?.getExtension('WEBGL_lose_context');
+    if (!extension) return false;
+    extension.loseContext();
+    return true;
+  });
+}
+
+test('斗兽棋：真实 3D 双浏览器跳河吃子、完整入穴与重开', async ({ browser }) => {
+  test.setTimeout(420_000);
   const { owner, guests } = await openRoom(browser, /斗兽棋/, 1);
   const second = guests[0]!;
   const errors: string[] = [];
-  for (const player of [owner, second]) player.page.on('pageerror', (error) => errors.push(error.message));
-  const cell = (page: Page, index: number) => page.locator(`[data-testid="dsq-cell"][data-index="${index}"]`);
-  const board = (page: Page) => page.getByTestId('dsq-board');
-
-  async function playMove(page: Page, from: number, to: number, finishes = false) {
-    await expect(page.locator('.dsq-status')).toContainText('轮到你了', { timeout: 30_000 });
-    const beforeSeat = await board(page).getAttribute('data-turn-seat');
-    await cell(page, from).click();
-    await expect(cell(page, from)).toHaveAttribute('data-selected', 'true');
-    await cell(page, to).click();
-    if (finishes) await expect(board(page)).toHaveAttribute('data-phase', 'finished', { timeout: 10_000 });
-    else await expect(board(page)).toHaveAttribute('data-turn-seat', beforeSeat === '0' ? '1' : '0', { timeout: 10_000 });
+  for (const player of [owner, second]) {
+    player.page.on('pageerror', (error) => errors.push(error.message));
+    player.page.on('console', (message) => {
+      if (message.type() === 'error' && !message.text().includes('Context Lost')) errors.push(message.text());
+    });
   }
+  const host = (page: Page) => page.getByTestId('dsq-3d-host');
 
   async function driveLionToDen() {
-    const lionPath = [55, 48, 41, 34, 27, 20, 13, 12, 11, 10, 3];
+    // 更短的标准胜局：狮子从 E7 纵跳河流到 E2，再吃狼转向兽穴。
+    const lionPath = [55, 48, 47, 19, 18, 17, 10, 3];
     let lionFrom = 62;
-    let fillerFrom = 0;
+    let fillerFrom = 1;
     for (let index = 0; index < lionPath.length; index += 1) {
       const lionTo = lionPath[index]!;
-      await playMove(owner.page, lionFrom, lionTo, index === lionPath.length - 1);
+      await playDouShouQi3DMove(owner.page, lionFrom, lionTo, index === lionPath.length - 1);
       lionFrom = lionTo;
+      if (index === 4) {
+        await expect(host(owner.page)).toHaveAttribute('data-piece-count', '15');
+        await expect(second.page.locator('[data-testid="dsq-piece"]')).toHaveCount(15);
+      }
       if (index === lionPath.length - 1) continue;
       const fillerTo = fillerFrom === 0 ? 1 : 0;
-      await playMove(second.page, fillerFrom, fillerTo);
+      await playDouShouQiFallbackMove(second.page, fillerFrom, fillerTo);
       fillerFrom = fillerTo;
     }
   }
 
   try {
     for (const page of [owner.page, second.page]) {
-      await expect(board(page)).toBeVisible({ timeout: 15_000 });
-      await expect(board(page).locator('[data-testid="dsq-cell"]')).toHaveCount(63);
-      await expect(board(page).locator('[data-testid="dsq-piece"]')).toHaveCount(16);
+      await expectCanvasRunning(page, 'dou-shou-qi-canvas');
+      await expect(host(page)).toHaveAttribute('data-piece-count', '16');
     }
     await mkdir('artifacts', { recursive: true });
-    await owner.page.screenshot({ path: 'artifacts/dou-shou-qi-desktop.png', animations: 'disabled' });
-    await expect(cell(owner.page, 59)).toHaveAttribute('data-display-y', '8');
-    await expect(cell(second.page, 3)).toHaveAttribute('data-display-y', '8');
+    await expect(host(owner.page)).toHaveAttribute('data-own-seat', '0');
+    await expect(host(second.page)).toHaveAttribute('data-own-seat', '1');
+    expect(await loseDouShouQiWebGL(second.page)).toBe(true);
+    await expect(second.page.getByTestId('dsq-board')).toBeVisible({ timeout: 15_000 });
 
-    // 第一步完全使用键盘：选中鼠，向视觉左侧移动光标，再确认。
-    await expect(owner.page.locator('.dsq-status')).toContainText('轮到你了');
-    await cell(owner.page, 48).focus();
-    await cell(owner.page, 48).press('Enter');
-    await cell(owner.page, 48).press('ArrowLeft');
-    await cell(owner.page, 47).press('Enter');
-    await expect(board(owner.page)).toHaveAttribute('data-turn-seat', '1');
-    await playMove(second.page, 20, 19);
+    // 第一步用默认相机投影到真实画布坐标，验证 raycast 选子与落点。
+    const rect = await host(owner.page).boundingBox();
+    if (!rect) throw new Error('3D 棋盘没有布局尺寸');
+    const from = projectDouShouQiCell(48, 0, rect);
+    const to = projectDouShouQiCell(41, 0, rect);
+    await owner.page.mouse.click(from.x, from.y);
+    await expect(host(owner.page)).toHaveAttribute('data-selected-index', '48');
+    await owner.page.mouse.click(to.x, to.y);
+    await expect(host(owner.page)).toHaveAttribute('data-turn-seat', '1');
 
-    // 刷新后服务端快照恢复原座位与最后一步。
-    await owner.page.reload();
-    await expect(board(owner.page)).toBeVisible({ timeout: 15_000 });
-    await expect(cell(owner.page, 19)).toHaveAttribute('data-last-move', 'to');
-    await second.page.screenshot({ path: 'artifacts/dou-shou-qi-mobile.png', animations: 'disabled' });
-
-    // 小屏横向也不出现页面横向溢出，随后恢复竖屏完成整局。
-    await second.page.setViewportSize({ width: 844, height: 390 });
-    const horizontal = await second.page.evaluate(() => ({ width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth }));
-    expect(horizontal.scrollWidth).toBeLessThanOrEqual(horizontal.width);
-    await second.page.screenshot({ path: 'artifacts/dou-shou-qi-landscape.png', animations: 'disabled' });
-    await second.page.setViewportSize({ width: 390, height: 844 });
-
+    await playDouShouQiFallbackMove(second.page, 0, 1);
     await driveLionToDen();
     for (const page of [owner.page, second.page]) {
       await expect(page.getByRole('heading', { name: /房主小文 获胜/ })).toBeVisible({ timeout: 15_000 });
-      await expect(board(page).locator('[data-testid="dsq-piece"]')).toHaveCount(15);
     }
-    await owner.page.screenshot({ path: 'artifacts/dou-shou-qi-result.png', animations: 'disabled' });
+    await expect(host(owner.page)).toHaveAttribute('data-piece-count', '15');
+    await expect(second.page.locator('[data-testid="dsq-piece"]')).toHaveCount(15);
+    await owner.page.waitForTimeout(900);
+    await owner.page.screenshot({ path: 'artifacts/dou-shou-qi-3d-result.png', animations: 'disabled' });
 
     await owner.page.getByRole('button', { name: /再来一局/ }).click();
-    for (const page of [owner.page, second.page]) {
-      await expect(board(page)).toHaveAttribute('data-phase', 'playing');
-      await expect(board(page).locator('[data-testid="dsq-piece"]')).toHaveCount(16);
-    }
+    await expect(host(owner.page)).toHaveAttribute('data-phase', 'playing');
+    await expect(host(owner.page)).toHaveAttribute('data-piece-count', '16');
+    await expect(second.page.getByTestId('dsq-board')).toHaveAttribute('data-phase', 'playing');
+    await expect(second.page.locator('[data-testid="dsq-piece"]')).toHaveCount(16);
 
-    // 再来一局后是 playing；再赢一场才验证 finished 下的回大厅权限。
-    await playMove(owner.page, 48, 47);
-    await playMove(second.page, 20, 19);
+    await playDouShouQi3DMove(owner.page, 48, 41);
+    await playDouShouQiFallbackMove(second.page, 0, 1);
     await driveLionToDen();
     await owner.page.getByRole('button', { name: '换个游戏' }).click();
     for (const page of [owner.page, second.page]) {
@@ -318,4 +403,115 @@ test('斗兽棋：双浏览器完整入穴对局、刷新恢复、重开与回�
     await second.context.close();
   }
   expect(errors).toEqual([]);
+});
+
+test('斗兽棋：3D 相机旋转缩放、刷新与手机横竖屏视觉验收', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const { owner, guests } = await openRoom(browser, /斗兽棋/, 1);
+  const second = guests[0]!;
+  const host = (page: Page) => page.getByTestId('dsq-3d-host');
+  try {
+    await expectCanvasRunning(owner.page, 'dou-shou-qi-canvas');
+    await expectCanvasRunning(second.page, 'dou-shou-qi-canvas');
+    await mkdir('artifacts', { recursive: true });
+    await owner.page.screenshot({ path: 'artifacts/dou-shou-qi-3d-desktop.png', animations: 'disabled' });
+
+    const cameraBox = await host(owner.page).boundingBox();
+    if (!cameraBox) throw new Error('3D 相机宿主缺失');
+    await owner.page.mouse.move(cameraBox.x + cameraBox.width * 0.45, cameraBox.y + cameraBox.height * 0.45);
+    await owner.page.mouse.down();
+    await owner.page.mouse.move(cameraBox.x + cameraBox.width * 0.58, cameraBox.y + cameraBox.height * 0.5, { steps: 8 });
+    await owner.page.mouse.up();
+    await expect(host(owner.page)).toHaveAttribute('data-camera-interacted', 'true');
+    await owner.page.getByRole('button', { name: '放大棋盘' }).click();
+    await owner.page.getByRole('button', { name: '重置视角' }).click();
+    await expect(host(owner.page)).toHaveAttribute('data-camera-interacted', 'false');
+
+    await owner.page.reload();
+    await expectCanvasRunning(owner.page, 'dou-shou-qi-canvas');
+    await expect(host(owner.page)).toHaveAttribute('data-piece-count', '16');
+    await second.page.screenshot({ path: 'artifacts/dou-shou-qi-3d-mobile.png', animations: 'disabled' });
+    await second.page.setViewportSize({ width: 844, height: 390 });
+    const horizontal = await second.page.evaluate(() => ({ width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth }));
+    expect(horizontal.scrollWidth).toBeLessThanOrEqual(horizontal.width);
+    await second.page.screenshot({ path: 'artifacts/dou-shou-qi-3d-landscape.png', animations: 'disabled' });
+    await second.page.setViewportSize({ width: 390, height: 844 });
+  } finally {
+    await owner.context.close();
+    await second.context.close();
+  }
+});
+
+test('斗兽棋：真实跳河吃子动画录屏采样', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const { owner, guests } = await openRoom(browser, /斗兽棋/, 1, false, true);
+  const second = guests[0]!;
+  const video = owner.page.video();
+  try {
+    await expectCanvasRunning(owner.page, 'dou-shou-qi-canvas');
+    await expectCanvasRunning(second.page, 'dou-shou-qi-canvas');
+    expect(await loseDouShouQiWebGL(second.page)).toBe(true);
+    await expect(second.page.getByTestId('dsq-board')).toBeVisible();
+    await playDouShouQi3DMove(owner.page, 48, 41);
+    await playDouShouQiFallbackMove(second.page, 0, 1);
+    const path = [55, 48, 47, 19, 18];
+    let lionFrom = 62;
+    let fillerFrom = 1;
+    for (let index = 0; index < path.length; index += 1) {
+      const to = path[index]!;
+      await playDouShouQi3DMove(owner.page, lionFrom, to);
+      lionFrom = to;
+      if (index === path.length - 1) continue;
+      const fillerTo = fillerFrom === 0 ? 1 : 0;
+      await playDouShouQiFallbackMove(second.page, fillerFrom, fillerTo);
+      fillerFrom = fillerTo;
+    }
+    await expect(owner.page.getByTestId('dsq-3d-host')).toHaveAttribute('data-piece-count', '15');
+    await owner.page.waitForTimeout(1_400);
+  } finally {
+    await owner.context.close();
+    if (video) await video.saveAs('artifacts/dou-shou-qi-capture.webm');
+    await second.context.close();
+  }
+});
+
+test('斗兽棋：WebGL 初始化不可用时 SVG 仍完成真实联机走子', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const { owner, guests } = await openRoom(browser, /斗兽棋/, 1, true);
+  const second = guests[0]!;
+  try {
+    for (const page of [owner.page, second.page]) {
+      await expect(page.getByTestId('dsq-board')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('[data-testid="dsq-cell"]')).toHaveCount(63);
+      await expect(page.locator('[data-testid="dsq-piece"]')).toHaveCount(16);
+    }
+    await owner.page.locator('[data-testid="dsq-cell"][data-index="48"]').click();
+    await owner.page.locator('[data-testid="dsq-cell"][data-index="47"]').click();
+    await expect(second.page.getByTestId('dsq-board')).toHaveAttribute('data-turn-seat', '1');
+  } finally {
+    await owner.context.close();
+    await second.context.close();
+  }
+});
+
+test('斗兽棋：运行中丢失 WebGL 上下文后降级继续对局，另一端保持 3D', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const { owner, guests } = await openRoom(browser, /斗兽棋/, 1);
+  const second = guests[0]!;
+  try {
+    await expectCanvasRunning(owner.page, 'dou-shou-qi-canvas');
+    await expectCanvasRunning(second.page, 'dou-shou-qi-canvas');
+    const lost = await loseDouShouQiWebGL(owner.page);
+    expect(lost).toBe(true);
+    await expect(owner.page.getByTestId('dsq-board')).toBeVisible({ timeout: 15_000 });
+    await expectCanvasRunning(second.page, 'dou-shou-qi-canvas');
+    await owner.page.locator('[data-testid="dsq-cell"][data-index="48"]').click();
+    await owner.page.locator('[data-testid="dsq-cell"][data-index="47"]').click();
+    await expect(second.page.getByTestId('dsq-3d-host')).toHaveAttribute('data-turn-seat', '1');
+    await playDouShouQi3DMove(second.page, 20, 19);
+    await expect(owner.page.getByTestId('dsq-board')).toHaveAttribute('data-turn-seat', '0');
+  } finally {
+    await owner.context.close();
+    await second.context.close();
+  }
 });
