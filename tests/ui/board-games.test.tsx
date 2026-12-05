@@ -21,6 +21,12 @@ vi.mock('../../apps/web/src/components/dou-dizhu/DouDizhuCanvas', () => ({
     return <div data-testid="dou-dizhu-canvas-stub" />;
   },
 }));
+vi.mock('../../apps/web/src/components/dou-shou-qi/DouShouQiCanvas', () => ({
+  DouShouQiCanvas: (props: { onFailure: () => void }) => {
+    useEffect(() => { if (flags.failAll) props.onFailure(); }, []);
+    return <div data-testid="dsq-3d-canvas-stub" />;
+  },
+}));
 
 const players: RoomView['players'] = [
   { id: 'owner', nickname: '小文', avatar: '🦊', role: 'player', connected: true },
@@ -382,15 +388,25 @@ describe('斗兽棋面板', () => {
     playerIds: ['owner', 'p2'], rounds: 1, now: Date.now(), rng: () => 0,
   }), 'owner') as DouShouQiView;
 
-  it('显示森林绘本棋盘、双方剩余棋子并通过 GamePanel 提交走子', async () => {
-    const user = userEvent.setup();
-    const { onAction } = renderPanel(initial, 'owner');
-    expect(await screen.findByText(/轮到你了 · 点选动物/)).toBeInTheDocument();
+  it('默认进入 3D 软陶森林，显示回合与双方剩余棋子', async () => {
+    renderPanel(initial, 'owner');
+    expect(await screen.findByTestId('dsq-3d-canvas-stub')).toBeInTheDocument();
+    expect(screen.getByText(/轮到你了 · 点选动物/)).toBeInTheDocument();
     expect(screen.getByTestId('dsq-seat-0')).toHaveTextContent('剩 8');
-    const from = screen.getByRole('button', { name: /第 7 行第 7 列.*红方鼠/ });
-    await user.click(from);
-    await user.click(screen.getByRole('button', { name: /第 7 行第 6 列.*合法落点/ }));
-    expect(onAction).toHaveBeenCalledWith({ type: 'move-animal', from: 48, to: 47 });
+  });
+
+  it('WebGL 不可用时切换完整 SVG，并通过 GamePanel 提交走子', async () => {
+    flags.failAll = true;
+    try {
+      const user = userEvent.setup();
+      const { onAction } = renderPanel(initial, 'owner');
+      const from = await screen.findByRole('button', { name: /第 7 行第 7 列.*红方鼠/ });
+      await user.click(from);
+      await user.click(screen.getByRole('button', { name: /第 7 行第 6 列.*合法落点/ }));
+      expect(onAction).toHaveBeenCalledWith({ type: 'move-animal', from: 48, to: 47 });
+    } finally {
+      flags.failAll = false;
+    }
   });
 
   it('规则说明可见，终局支持再来一局与换个游戏', async () => {

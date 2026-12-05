@@ -47,6 +47,46 @@ export function nextKeyboardCell(index: number, key: string, ownSeat: DouShouQiS
   return fromDisplayPoint(next, ownSeat);
 }
 
+export const DOU_SHOU_QI_WORLD_CELL_SIZE = 1.12;
+export const DOU_SHOU_QI_WORLD_WIDTH = DOU_SHOU_QI_COLUMNS * DOU_SHOU_QI_WORLD_CELL_SIZE;
+export const DOU_SHOU_QI_WORLD_DEPTH = DOU_SHOU_QI_ROWS * DOU_SHOU_QI_WORLD_CELL_SIZE;
+
+export interface DouShouQiWorldPoint {
+  x: number;
+  z: number;
+}
+
+export const DOU_SHOU_QI_CAMERA_FOV = 38;
+
+export function douShouQiCameraFraming(ownSeat: DouShouQiSeat, aspect: number) {
+  const tangent = Math.tan((DOU_SHOU_QI_CAMERA_FOV * Math.PI / 180) * 0.5);
+  const vertical = DOU_SHOU_QI_WORLD_DEPTH * 1.38 / (2 * tangent);
+  const horizontal = DOU_SHOU_QI_WORLD_WIDTH * 1.55 / (2 * tangent * Math.max(0.1, aspect));
+  return {
+    fov: DOU_SHOU_QI_CAMERA_FOV,
+    yaw: ownSeat === 0 ? Math.PI / 2 - 0.28 : -Math.PI / 2 + 0.28,
+    pitch: 0.92,
+    distance: Math.max(15.5, vertical, horizontal),
+    focusY: 0.1,
+  };
+}
+
+export function cellToWorld(index: number, ownSeat: DouShouQiSeat): DouShouQiWorldPoint {
+  const display = toDisplayPoint(index, ownSeat);
+  return {
+    x: (display.x - (DOU_SHOU_QI_COLUMNS - 1) / 2) * DOU_SHOU_QI_WORLD_CELL_SIZE,
+    z: (display.y - (DOU_SHOU_QI_ROWS - 1) / 2) * DOU_SHOU_QI_WORLD_CELL_SIZE,
+  };
+}
+
+export function worldToCell(point: DouShouQiWorldPoint, ownSeat: DouShouQiSeat) {
+  const gridX = point.x / DOU_SHOU_QI_WORLD_CELL_SIZE + (DOU_SHOU_QI_COLUMNS - 1) / 2;
+  const gridY = point.z / DOU_SHOU_QI_WORLD_CELL_SIZE + (DOU_SHOU_QI_ROWS - 1) / 2;
+  if (gridX < -0.5 || gridX > DOU_SHOU_QI_COLUMNS - 0.5 || gridY < -0.5 || gridY > DOU_SHOU_QI_ROWS - 0.5) return null;
+  const display = { x: Math.floor(gridX + 0.5), y: Math.floor(gridY + 0.5) };
+  return fromDisplayPoint(display, ownSeat);
+}
+
 export function isDouShouQiJump(from: number, to: number) {
   if (from < 0 || from >= DOU_SHOU_QI_CELL_COUNT || to < 0 || to >= DOU_SHOU_QI_CELL_COUNT) return false;
   const a = douShouQiPoint(from);

@@ -151,7 +151,7 @@ git branch -D feat/<short-name>  # squash merge 后，确认 PR 已合并再删�
 
 #### 棋牌室（gomoku / ludo / dou-dizhu / texas-holdem / dou-shou-qi）
 
-五子棋与斗地主共用 `apps/web/src/components/tabletop/` 渲染套件：`TabletopStage.ts`（俱乐部灯光、机位阻尼相机、WebGL 宿主）、`textures.ts`（木纹/毛毡/牌面/骰子等全程序化 Canvas 纹理，带缓存）、`props.ts`（扑克牌/骰子/徽章工厂；几何与材质共享缓存，`userData.shared` 标记的资产不做释放）。飞行棋、德州扑克与斗兽棋不依赖 WebGL：飞行棋使用 `apps/web/src/components/ludo/` 的 **2D SVG 棋盘**（`LudoBoard.tsx` + `boardGeometry.ts` 纯几何），骰子为 DOM 点阵元件；德州扑克使用 `apps/web/src/components/texas-holdem/` 的 **2D 俯视 SVG 牌桌**（`TexasHoldemBoard.tsx` + `tableGeometry.ts` 纯几何，椭圆毡布、座位环绕、自己恒在正下方，横/竖屏两套布局预设 `tableLayout`），下注操作仍在 DOM 操作栏；斗兽棋使用 `apps/web/src/components/dou-shou-qi/` 的森林绘本 SVG（`DouShouQiBoard.tsx`、`AnimalToken.tsx` 原创八兽、`boardGeometry.ts` 双视角纯坐标），不加载外部素材。修改时遵守：
+五子棋与斗地主共用 `apps/web/src/components/tabletop/` 渲染套件：`TabletopStage.ts`（俱乐部灯光、机位阻尼相机、WebGL 宿主）、`textures.ts`（木纹/毛毡/牌面/骰子等全程序化 Canvas 纹理，带缓存）、`props.ts`（扑克牌/骰子/徽章工厂；几何与材质共享缓存，`userData.shared` 标记的资产不做释放）。斗兽棋复用其中的 `TabletopRenderer`、`TabletopScene`、`CameraRig` 与 `damp`，自行实现软陶灯光、`rendering/AnimalModelFactory.ts` 全身八兽、`BoardModel.ts` 立体地形和固定粒子池；真实硬件 30fps，SwiftShader/llvmpipe 等软件渲染降为 8fps、DPR 1 且关闭阴影。飞行棋与德州扑克不依赖 WebGL：飞行棋使用 `apps/web/src/components/ludo/` 的 **2D SVG 棋盘**（`LudoBoard.tsx` + `boardGeometry.ts` 纯几何），骰子为 DOM 点阵元件；德州扑克使用 `apps/web/src/components/texas-holdem/` 的 **2D 俯视 SVG 牌桌**（`TexasHoldemBoard.tsx` + `tableGeometry.ts` 纯几何，椭圆毡布、座位环绕、自己恒在正下方，横/竖屏两套布局预设 `tableLayout`），下注操作仍在 DOM 操作栏。斗兽棋保留 `DouShouQiBoard.tsx` 与 `AnimalToken.tsx` 作为 WebGL 失败后的完整 SVG 降级。修改时遵守：
 
 - 扑克牌号是共享契约：`suit = floor(id/13)`、`rank = id%13`（0='2'…12='A'，A 大）、52/53 为小/大王；斗地主与德州扑克共用，不得重排或复用编号。
 - 五子棋：15×15 自由长连规则，`next-board` 仅房主提前推进，超时服务端自动落子（中心螺旋首个空位，确定性）。
@@ -159,8 +159,9 @@ git branch -D feat/<short-name>  # squash merge 后，确认 PR 已合并再删�
 - 斗地主：叫分 1/2/3 每人一次、两轮流局后强制坐庄；倍数 = 叫分 ×2^炸弹 ×春天/反春；牌型引擎在 `packages/games/src/dou-dizhu/combo.ts`（`parseDouDizhuCombo`/`douDizhuBeats`），UI 即时校验复用同一实现但服务端是最终权威。手牌与底牌按玩家裁剪，`revealedHands` 只在手牌结果后公开。
 - 德州扑克：起始 2000 vs 盲注 10/20（100BB）、每 6 手翻倍；`bet`/`raise-to` 的 amount 均为本街投入总额；最小加注线、短全下不重开行动权、未跟注退款、边池分层与零头筹码顺时针分配都按国际惯例在服务端结算；牌力评估在 `packages/games/src/texas-holdem/evaluator.ts`。弃牌者的底牌永不进入任何视图。2D 牌桌几何纯函数在 `apps/web/src/components/texas-holdem/tableGeometry.ts`（`seatAnchor`/`betAnchor`/`dealerAnchor`/`communitySlot`/`pairCardAnchor` 等）可无浏览器渲染直接测试；SVG 牌桌在 jsdom 可测，不需要 WebGL 降级。
 - 斗兽棋：固定 2 人、单场版本 1；标准 7×9 布阵与象 8 至鼠 1 等级。`move-animal` 只提交规范棋盘索引 from/to；服务端与前端提示共用 `douShouQiLegalTargets`，但服务端始终重新校验。岸上鼠克象、象不能吃鼠，水陆之间不能吃子；狮虎横/纵跳河受双方鼠阻挡；陷阱把敌棋压为 0，己穴禁入，入敌穴/全歼/无合法着法获胜。每回合 60 秒，超时按起点和终点索引顺序执行首个合法着法。公开 `seats` 不受房间玩家列表前移影响，己方视角在下方只旋转坐标，不倒置动物。
+- 斗兽棋 3D 展示：`DouShouQiCanvas` 只创建本地 `DouShouQiWorld`，相机支持 360° 旋转、俯仰、缩放和复位；拾取与提交继续使用规范索引。独立 `heading` 让红蓝双方真实面对面，等级 Sprite 不继承身体转向并按相机近侧定位。`moveAnimation.ts` 仅用 `lastMove/moveCount`，首次挂载/重复快照不播，只有前后棋盘吻合的 N→N+1 播放，跨步吸附，重开清空；当前没有 movedAt/matchId，不承诺恢复动画中段。被吃对象只在短暂表演期暂存，资源按场景缓存并由唯一 owner 释放。`sampleDouShouQiAnimalInteraction` 提供象跺地、狮吼扑、虎挥爪、豹连闪、狼长嚎、犬扑玩、猫肉垫、鼠翻筋斗的专属通道，必须映射到对应 rig 部件并在结束/重开时归位。任何动画、选择、粒子和相机都不得进入协议或触发逐帧广播。
 - 五款游戏超时都自动托管（能过则过/面对下注弃牌/斗地主跟牌自动不要/飞行棋自动掷骰与移动/斗兽棋按固定顺序走合法着法），托管行为必须是确定性的纯函数。
-- 3D 面板的 `onFailure` 必须用 `useCallback` 固定引用——内联函数会让 3D 画布随每次快照整体重建（已踩过坑）。WebGL 不可用时 3D 面板切换 DOM 降级（五子棋棋盘按钮网格、斗地主文字手牌）；飞行棋、德州扑克与斗兽棋的 2D SVG 无 WebGL 依赖，不需要降级。键盘操作（五子棋方向键+回车、斗地主 ←→/空格/回车、斗兽棋方向键+回车/空格/Escape）与指针操作并存。
+- 3D 面板的 `onFailure` 必须用 `useCallback` 固定引用——内联函数会让 3D 画布随每次快照整体重建（已踩过坑）。WebGL 不可用或上下文丢失时，3D 面板切换完整 DOM 降级（五子棋棋盘按钮网格、斗地主文字手牌、斗兽棋 SVG 棋盘）；飞行棋与德州扑克的 2D SVG 无 WebGL 依赖，不需要降级。键盘操作（五子棋方向键+回车、斗地主 ←→/空格/回车、斗兽棋方向键+回车/空格/Escape、R 复位相机）与指针操作并存。
 
 `most-likely` 题库位于 `packages/games/src/prompts.ts`，当前为 **100 道静态题、10 个类别**；每类编辑结构为 **6 道喜剧向 + 4 道轻松向**。修改题库时：
 
