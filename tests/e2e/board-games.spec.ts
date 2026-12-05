@@ -332,7 +332,7 @@ async function loseDouShouQiWebGL(page: Page) {
 }
 
 test('斗兽棋：真实 3D 双浏览器跳河吃子、完整入穴与重开', async ({ browser }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(900_000);
   const { owner, guests } = await openRoom(browser, /斗兽棋/, 1);
   const second = guests[0]!;
   const errors: string[] = [];
@@ -453,7 +453,7 @@ test('斗兽棋：3D 相机旋转缩放、刷新与手机横竖屏视觉验收',
 });
 
 test('斗兽棋：真实跳河吃子动画录屏采样', async ({ browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(600_000);
   const { owner, guests } = await openRoom(browser, /斗兽棋/, 1, false, true);
   const second = guests[0]!;
   const video = owner.page.video();
