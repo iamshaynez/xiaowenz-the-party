@@ -47,7 +47,8 @@ describe('玩家进入派对', () => {
 
     expect(screen.getByRole('heading', { name: '今晚的游戏货架' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /谁最可能/ })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getAllByRole('radio')).toHaveLength(7);
+    expect(screen.getAllByRole('radio')).toHaveLength(8);
+    expect(screen.getByRole('radio', { name: /斗兽棋/ })).toHaveTextContent('2 人');
     expect(screen.getByRole('radio', { name: /五子棋/ })).toHaveTextContent('2 人');
     expect(screen.getByRole('radio', { name: /德州扑克/ })).toHaveTextContent('2–6 人');
     expect(screen.getByText('破冰')).toBeInTheDocument();

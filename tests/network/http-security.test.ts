@@ -69,6 +69,12 @@ describe('公网 HTTP 边界', () => {
         tags: ['棋牌', '扑克', '博弈'], roundsOptions: [1, 3, 5, 8], minPlayers: 2, maxPlayers: 6,
         rules: ['2–6 人', '起始 2000 筹码 vs 10/20 盲注', '每 6 手盲注翻倍'], englishName: "TEXAS HOLD'EM", minutesPerRound: 3,
       },
+      {
+        id: 'dou-shou-qi', version: 1, name: '斗兽棋', emoji: '🐘',
+        description: '走进绘本森林，狮虎跃河、小鼠智取大象，率先冲进对方兽穴！',
+        tags: ['棋牌', '双人', '萌宠'], roundsOptions: [1], minPlayers: 2, maxPlayers: 2,
+        rules: ['2 人', '鼠克象，狮虎跳河', '进入兽穴或全歼获胜'], englishName: 'JUNGLE', minutesPerRound: 6,
+      },
     ]);
     expect(config.avatars).toContain('🦊');
     expect(JSON.stringify(config)).not.toContain('resumeToken');
