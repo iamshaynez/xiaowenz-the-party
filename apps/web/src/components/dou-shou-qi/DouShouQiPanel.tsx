@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Crown, PawPrint, RotateCcw } from 'lucide-react';
 import type { GameAction } from '@party/protocol';
 import { DOU_SHOU_QI_ANIMAL_LABELS, DOU_SHOU_QI_ANIMAL_RANK } from '@party/games';
@@ -6,6 +6,7 @@ import type { DouShouQiAnimal, DouShouQiView, DouShouQiWinReason } from '@party/
 import { playerAvatarOf, playerNameOf } from '../playerDisplay';
 import type { GamePanelProps } from '../gamePanelTypes';
 import { DouShouQiBoard } from './DouShouQiBoard';
+import { DouShouQiCanvas } from './DouShouQiCanvas';
 import { douShouQiPoint } from './boardGeometry';
 
 const RANK_ORDER: readonly DouShouQiAnimal[] = ['elephant', 'lion', 'tiger', 'leopard', 'wolf', 'dog', 'cat', 'rat'];
@@ -15,7 +16,7 @@ const RESULT_COPY: Record<DouShouQiWinReason, string> = {
   'no-move': '让对方无棋可走',
 };
 
-// 斗兽棋：纯 2D SVG 绘本棋盘，规则、倒计时与结算均由权威视图驱动。
+// 斗兽棋：3D 软陶森林为主舞台，SVG 保留完整 WebGL 降级；规则始终由权威视图驱动。
 export function DouShouQiPanel({ room, playerId, onAction, onEndGame, pending, serverClockOffsetMs = 0 }: GamePanelProps) {
   const game = room.game as DouShouQiView;
   const isOwner = room.ownerId === playerId;
@@ -23,6 +24,8 @@ export function DouShouQiPanel({ room, playerId, onAction, onEndGame, pending, s
   const isMyTurn = game.phase === 'playing' && game.turnSeat === mySeat;
   const turnPlayerId = game.turnSeat !== null ? game.seats[game.turnSeat] : undefined;
   const [now, setNow] = useState(Date.now() + serverClockOffsetMs);
+  const [webglFailed, setWebglFailed] = useState(false);
+  const handleRenderFailure = useCallback(() => setWebglFailed(true), []);
 
   useEffect(() => {
     if (game.phase === 'finished') return;
@@ -41,7 +44,7 @@ export function DouShouQiPanel({ room, playerId, onAction, onEndGame, pending, s
   return (
     <main className="bt-shell bt-dou-shou-qi" data-testid="dsq-panel">
       <header className="bt-topbar dsq-topbar">
-        <span className="bt-game-title"><PawPrint size={19} />斗兽棋 · 森林绘本</span>
+        <span className="bt-game-title"><PawPrint size={19} />斗兽棋 · 软陶森林</span>
         <div className="dsq-standings" aria-label="双方剩余棋子">
           {game.seats.map((seatPlayerId, seat) => (
             <span
@@ -58,9 +61,13 @@ export function DouShouQiPanel({ room, playerId, onAction, onEndGame, pending, s
       </header>
 
       <section className="bt-stage dsq-stage" aria-label="斗兽棋对局">
-        <div className="dsq-board-host">
-          <DouShouQiBoard game={game} playerId={playerId} pending={pending} onMove={move} />
-        </div>
+        {!webglFailed ? (
+          <DouShouQiCanvas game={game} playerId={playerId} pending={pending} onMove={move} onFailure={handleRenderFailure} />
+        ) : (
+          <div className="dsq-board-host">
+            <DouShouQiBoard game={game} playerId={playerId} pending={pending} onMove={move} />
+          </div>
+        )}
 
         {game.phase === 'playing' && (
           <div className={`bt-status dsq-status ${isMyTurn ? 'is-my-turn' : ''}`} role="status">
@@ -87,14 +94,16 @@ export function DouShouQiPanel({ room, playerId, onAction, onEndGame, pending, s
         </details>
 
         {game.phase === 'finished' && (
-          <section className="bt-overlay dsq-result" aria-label="对局结束">
-            <div className="dsq-result-wreath" aria-hidden="true"><PawPrint size={34} /></div>
-            <h2><Crown size={25} />{game.winnerId ? `${playerNameOf(room.players, game.winnerId)} 获胜` : '森林对决结束'}</h2>
-            <p>{game.winReason && winnerSeat >= 0 ? `${winnerSeat === 0 ? '红方' : '蓝方'}${RESULT_COPY[game.winReason]}` : '谢谢两位森林守护者'}</p>
-            <div className="bt-overlay-actions">
-              {isOwner && <button className="bt-primary-button" type="button" disabled={pending} onClick={() => onAction({ type: 'play-again' })}><RotateCcw size={16} />再来一局</button>}
-              {isOwner && <button className="bt-ghost-button" type="button" disabled={pending} onClick={onEndGame}>换个游戏</button>}
-              {!isOwner && <p className="bt-waiting">等房主决定下一局</p>}
+          <section className="dsq-result" aria-label="对局结束">
+            <div className="dsq-result-card">
+              <div className="dsq-result-wreath" aria-hidden="true"><PawPrint size={28} /></div>
+              <h2><Crown size={24} />{game.winnerId ? `${playerNameOf(room.players, game.winnerId)} 获胜` : '森林对决结束'}</h2>
+              <p>{game.winReason && winnerSeat >= 0 ? `${winnerSeat === 0 ? '红方' : '蓝方'}${RESULT_COPY[game.winReason]}` : '谢谢两位森林守护者'}</p>
+              <div className="bt-overlay-actions">
+                {isOwner && <button className="bt-primary-button" type="button" disabled={pending} onClick={() => onAction({ type: 'play-again' })}><RotateCcw size={16} />再来一局</button>}
+                {isOwner && <button className="bt-ghost-button" type="button" disabled={pending} onClick={onEndGame}>换个游戏</button>}
+                {!isOwner && <p className="bt-waiting">等房主决定下一局</p>}
+              </div>
             </div>
           </section>
         )}
