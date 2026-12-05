@@ -224,3 +224,98 @@ test('德州扑克：双浏览器弃牌收池、结算与再来一局', async ({
     await second.context.close();
   }
 });
+
+test('斗兽棋：双浏览器完整入穴对局、刷新恢复、重开与回大厅', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const { owner, guests } = await openRoom(browser, /斗兽棋/, 1);
+  const second = guests[0]!;
+  const errors: string[] = [];
+  for (const player of [owner, second]) player.page.on('pageerror', (error) => errors.push(error.message));
+  const cell = (page: Page, index: number) => page.locator(`[data-testid="dsq-cell"][data-index="${index}"]`);
+  const board = (page: Page) => page.getByTestId('dsq-board');
+
+  async function playMove(page: Page, from: number, to: number, finishes = false) {
+    await expect(page.locator('.dsq-status')).toContainText('轮到你了', { timeout: 30_000 });
+    const beforeSeat = await board(page).getAttribute('data-turn-seat');
+    await cell(page, from).click();
+    await expect(cell(page, from)).toHaveAttribute('data-selected', 'true');
+    await cell(page, to).click();
+    if (finishes) await expect(board(page)).toHaveAttribute('data-phase', 'finished', { timeout: 10_000 });
+    else await expect(board(page)).toHaveAttribute('data-turn-seat', beforeSeat === '0' ? '1' : '0', { timeout: 10_000 });
+  }
+
+  async function driveLionToDen() {
+    const lionPath = [55, 48, 41, 34, 27, 20, 13, 12, 11, 10, 3];
+    let lionFrom = 62;
+    let fillerFrom = 0;
+    for (let index = 0; index < lionPath.length; index += 1) {
+      const lionTo = lionPath[index]!;
+      await playMove(owner.page, lionFrom, lionTo, index === lionPath.length - 1);
+      lionFrom = lionTo;
+      if (index === lionPath.length - 1) continue;
+      const fillerTo = fillerFrom === 0 ? 1 : 0;
+      await playMove(second.page, fillerFrom, fillerTo);
+      fillerFrom = fillerTo;
+    }
+  }
+
+  try {
+    for (const page of [owner.page, second.page]) {
+      await expect(board(page)).toBeVisible({ timeout: 15_000 });
+      await expect(board(page).locator('[data-testid="dsq-cell"]')).toHaveCount(63);
+      await expect(board(page).locator('[data-testid="dsq-piece"]')).toHaveCount(16);
+    }
+    await mkdir('artifacts', { recursive: true });
+    await owner.page.screenshot({ path: 'artifacts/dou-shou-qi-desktop.png', animations: 'disabled' });
+    await expect(cell(owner.page, 59)).toHaveAttribute('data-display-y', '8');
+    await expect(cell(second.page, 3)).toHaveAttribute('data-display-y', '8');
+
+    // 第一步完全使用键盘：选中鼠，向视觉左侧移动光标，再确认。
+    await expect(owner.page.locator('.dsq-status')).toContainText('轮到你了');
+    await cell(owner.page, 48).focus();
+    await cell(owner.page, 48).press('Enter');
+    await cell(owner.page, 48).press('ArrowLeft');
+    await cell(owner.page, 47).press('Enter');
+    await expect(board(owner.page)).toHaveAttribute('data-turn-seat', '1');
+    await playMove(second.page, 20, 19);
+
+    // 刷新后服务端快照恢复原座位与最后一步。
+    await owner.page.reload();
+    await expect(board(owner.page)).toBeVisible({ timeout: 15_000 });
+    await expect(cell(owner.page, 19)).toHaveAttribute('data-last-move', 'to');
+    await second.page.screenshot({ path: 'artifacts/dou-shou-qi-mobile.png', animations: 'disabled' });
+
+    // 小屏横向也不出现页面横向溢出，随后恢复竖屏完成整局。
+    await second.page.setViewportSize({ width: 844, height: 390 });
+    const horizontal = await second.page.evaluate(() => ({ width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth }));
+    expect(horizontal.scrollWidth).toBeLessThanOrEqual(horizontal.width);
+    await second.page.screenshot({ path: 'artifacts/dou-shou-qi-landscape.png', animations: 'disabled' });
+    await second.page.setViewportSize({ width: 390, height: 844 });
+
+    await driveLionToDen();
+    for (const page of [owner.page, second.page]) {
+      await expect(page.getByRole('heading', { name: /房主小文 获胜/ })).toBeVisible({ timeout: 15_000 });
+      await expect(board(page).locator('[data-testid="dsq-piece"]')).toHaveCount(15);
+    }
+    await owner.page.screenshot({ path: 'artifacts/dou-shou-qi-result.png', animations: 'disabled' });
+
+    await owner.page.getByRole('button', { name: /再来一局/ }).click();
+    for (const page of [owner.page, second.page]) {
+      await expect(board(page)).toHaveAttribute('data-phase', 'playing');
+      await expect(board(page).locator('[data-testid="dsq-piece"]')).toHaveCount(16);
+    }
+
+    // 再来一局后是 playing；再赢一场才验证 finished 下的回大厅权限。
+    await playMove(owner.page, 48, 47);
+    await playMove(second.page, 20, 19);
+    await driveLionToDen();
+    await owner.page.getByRole('button', { name: '换个游戏' }).click();
+    for (const page of [owner.page, second.page]) {
+      await expect(page.getByRole('heading', { name: '人都到齐了吗？' })).toBeVisible({ timeout: 10_000 });
+    }
+  } finally {
+    await owner.context.close();
+    await second.context.close();
+  }
+  expect(errors).toEqual([]);
+});

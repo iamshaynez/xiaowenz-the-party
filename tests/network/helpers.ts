@@ -55,7 +55,13 @@ export class PartyTestClient {
         this.waiters.add(waiter);
       });
     }
-    throw new Error(`等待消息超时：${JSON.stringify(this.messages)}`);
+    const summary = this.messages.slice(-12).map((message) => ({
+      type: message.type,
+      ...('actionId' in message ? { actionId: message.actionId } : {}),
+      ...(message.type === 'error' ? { code: message.code } : {}),
+      ...(message.type === 'room' ? { phase: message.room.phase, version: message.room.version } : {}),
+    }));
+    throw new Error(`等待消息超时：${JSON.stringify(summary)}`);
   }
 
   clear() {

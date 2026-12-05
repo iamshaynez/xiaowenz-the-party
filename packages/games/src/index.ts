@@ -7,6 +7,7 @@ import { gomokuGame } from './gomoku';
 import { ludoGame } from './ludo';
 import { douDizhuGame } from './dou-dizhu';
 import { texasHoldemGame } from './texas-holdem';
+import { douShouQiGame } from './dou-shou-qi';
 
 export { mostLikelyGame, VOTING_DURATION_MS } from './most-likely';
 export type { MostLikelyResults, MostLikelyView } from './most-likely';
@@ -56,6 +57,26 @@ export type {
 } from './texas-holdem';
 export { evaluateHoldem, describeHoldemCards, describeHoldemHand, HOLDEM_CATEGORY_LABELS } from './texas-holdem/evaluator';
 export type { HoldemCategory, HoldemHandScore } from './texas-holdem/evaluator';
+export {
+  DOU_SHOU_QI_ANIMAL_LABELS,
+  DOU_SHOU_QI_ANIMAL_RANK,
+  DOU_SHOU_QI_MOVE_TIMEOUT_MS,
+  douShouQiGame,
+  douShouQiLegalMoves,
+  douShouQiLegalTargets,
+  douShouQiTerrain,
+} from './dou-shou-qi';
+export type {
+  DouShouQiAnimal,
+  DouShouQiLastMove,
+  DouShouQiMove,
+  DouShouQiPiece,
+  DouShouQiSeat,
+  DouShouQiTerrain,
+  DouShouQiTerrainKind,
+  DouShouQiView,
+  DouShouQiWinReason,
+} from './dou-shou-qi';
 export type { MonsterCarStanding, MonsterCarView } from './monster-car';
 export { MONSTER_CAR_PART_CATALOG, resolveMonsterCarReaction } from './monster-car/parts';
 export type {
@@ -93,6 +114,7 @@ export const gameRegistry: GameRegistry = new Map<string, AnyGameDefinition>([
   [ludoGame.id, ludoGame],
   [douDizhuGame.id, douDizhuGame],
   [texasHoldemGame.id, texasHoldemGame],
+  [douShouQiGame.id, douShouQiGame],
 ]);
 
 // 大厅选择器与 /api/config 使用的游戏元数据（展示用途，不参与规则校验）。
@@ -104,4 +126,5 @@ export const GAMES = [
   toGameInfo(ludoGame),
   toGameInfo(douDizhuGame),
   toGameInfo(texasHoldemGame),
+  toGameInfo(douShouQiGame),
 ];

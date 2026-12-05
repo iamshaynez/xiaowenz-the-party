@@ -4,7 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { GameId, Session } from '@party/protocol';
-import type { DouDizhuView, GomokuView, HoldemView, LudoView } from '@party/games';
+import type { DouDizhuView, DouShouQiView, GomokuView, HoldemView, LudoView } from '@party/games';
+import { DOU_SHOU_QI_MOVE_TIMEOUT_MS } from '@party/games';
 import { buildServer } from '../../apps/server/src/app';
 import { PartyTestClient } from './helpers';
 
@@ -66,11 +67,14 @@ async function awaitGame<T>(client: PartyTestClient, predicate: (view: T) => boo
 async function act(client: PartyTestClient, actionId: string, action: unknown, expectError?: string) {
   client.send({ type: 'game-action', actionId, action: action as never });
   if (expectError) {
-    const error = await client.waitForError(expectError);
+    const error = await client.waitForMessage((candidate) => candidate.type === 'error' && candidate.code === expectError && candidate.actionId === actionId);
     return error;
   }
-  const ack = await client.waitFor('action-ack');
-  return ack;
+  const result = await client.waitForMessage((candidate) =>
+    (candidate.type === 'action-ack' && candidate.actionId === actionId)
+    || (candidate.type === 'error' && candidate.actionId === actionId));
+  if (result.type === 'error') throw new Error(`动作 ${actionId} 被意外拒绝：${result.code} ${result.message}`);
+  return result;
 }
 
 beforeEach(async () => {
@@ -289,5 +293,142 @@ describe('德州扑克 · 私密底牌与公共牌', () => {
     const restoredB = await awaitGame<HoldemView>(b2, (game) => game.street === 'preflop');
     expect(restoredB.ownCards).not.toEqual(holeA);
     expect(restoredB.seats.every((seat) => !('cards' in seat))).toBe(true);
+  });
+});
+
+describe('斗兽棋 · 真实网络对局', () => {
+  it('公开棋盘一致，旁观者/抢回合被拒，动作幂等且超时由服务端托管', async () => {
+    const owner = await createRoom();
+    const guest = await joinRoom(owner.roomCode, '蓝方', '🐼');
+    const a = await connect(owner);
+    const b = await connect(guest);
+    await startGame(a, 'dou-shou-qi', 1, 'dsq-net-start-1');
+    const initial = await awaitGame<DouShouQiView>(a, (game) => game.id === 'dou-shou-qi');
+    expect(initial.board.filter((piece) => piece !== null)).toHaveLength(16);
+
+    const spectator = await joinRoom(owner.roomCode, '观战者', '🐸');
+    const watching = await connect(spectator);
+    const publicView = await awaitGame<DouShouQiView>(watching, (game) => game.id === 'dou-shou-qi');
+    expect(publicView.board).toEqual(initial.board);
+    expect(spectator.room.players.find((player) => player.id === spectator.playerId)?.role).toBe('spectator');
+
+    await act(b, 'dsq-net-bad-turn', { type: 'move-animal', from: 20, to: 19 }, 'NOT_YOUR_TURN');
+    await act(a, 'dsq-net-move-1', { type: 'move-animal', from: 48, to: 47 });
+    const moved = await awaitGame<DouShouQiView>(b, (game) => game.id === 'dou-shou-qi' && game.moveCount === 1);
+    expect(moved.board[47]?.id).toBe('0:rat');
+    expect(moved.turnSeat).toBe(1);
+    await act(a, 'dsq-net-move-1', { type: 'move-animal', from: 48, to: 47 });
+    await act(a, 'dsq-net-move-1', { type: 'move-animal', from: 48, to: 41 }, 'ACTION_CONFLICT');
+    await act(watching, 'dsq-net-spectator', { type: 'move-animal', from: 20, to: 19 }, 'NOT_A_PARTICIPANT');
+    await act(b, 'dsq-net-move-2', { type: 'move-animal', from: 20, to: 19 });
+    const settled = await awaitGame<DouShouQiView>(a, (game) => game.id === 'dou-shou-qi' && game.moveCount === 2);
+    expect(settled.board).toHaveLength(63);
+    expect(settled.moveCount).toBe(2);
+
+    await b.close();
+    const reconnected = await connect(guest);
+    const recovered = await awaitGame<DouShouQiView>(reconnected, (game) => game.id === 'dou-shou-qi' && game.moveCount === 2);
+    expect(recovered.seats).toEqual([owner.playerId, guest.playerId]);
+    expect(recovered.lastMove).toMatchObject({ from: 20, to: 19 });
+
+    now = 1_000 + DOU_SHOU_QI_MOVE_TIMEOUT_MS;
+    const autoA = await awaitGame<DouShouQiView>(a, (game) => game.id === 'dou-shou-qi' && game.moveCount === 3);
+    const autoB = await awaitGame<DouShouQiView>(reconnected, (game) => game.id === 'dou-shou-qi' && game.moveCount === 3);
+    expect(autoA.lastMove).toMatchObject({ from: 42, to: 35, captured: null });
+    expect(autoB.board).toEqual(autoA.board);
+    expect(autoA.turnSeat).toBe(1);
+  });
+
+  it('中局重启原样恢复，真实走子入穴终局后可再来一局或回大厅', async () => {
+    const owner = await createRoom();
+    const guest = await joinRoom(owner.roomCode, '蓝方', '🐼');
+    let a = await connect(owner);
+    let b = await connect(guest);
+    await startGame(a, 'dou-shou-qi', 1, 'dsq-full-start');
+    await awaitGame<DouShouQiView>(a, (game) => game.id === 'dou-shou-qi');
+    await act(a, 'dsq-full-000', { type: 'move-animal', from: 48, to: 47 });
+    await act(b, 'dsq-full-001', { type: 'move-animal', from: 20, to: 19 });
+    const before = await awaitGame<DouShouQiView>(a, (game) => game.id === 'dou-shou-qi' && game.moveCount === 2);
+
+    for (const client of clients) await client.close();
+    clients = [];
+    await app.close();
+    app = await buildServer({
+      logger: false, now: () => now, tickIntervalMs: 10,
+      messageRateLimit: 200, messageRateWindowMs: 1_000, dataFile,
+    });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
+    if (!address || typeof address === 'string') throw new Error('斗兽棋测试重启未监听端口');
+    baseUrl = `http://127.0.0.1:${address.port}`;
+    socketUrl = `ws://127.0.0.1:${address.port}/ws`;
+    a = await connect(owner);
+    b = await connect(guest);
+    const restored = await awaitGame<DouShouQiView>(a, (game) => game.id === 'dou-shou-qi' && game.moveCount === 2);
+    expect(restored.board).toEqual(before.board);
+    expect(restored.seats).toEqual(before.seats);
+    expect(restored.turnSeat).toBe(before.turnSeat);
+    expect(restored.deadlineAt).toBe(before.deadlineAt);
+    // 幂等记录也随快照恢复：重发开局后的第一步不会再次行动。
+    await act(a, 'dsq-full-000', { type: 'move-animal', from: 48, to: 47 });
+
+    const playFullMove = async (client: PartyTestClient, actionId: string, from: number, to: number) => {
+      try {
+        await act(client, actionId, { type: 'move-animal', from, to });
+      } catch {
+        const recent = client.messages.slice(-5).map((message) => message.type === 'room'
+          ? { type: message.type, phase: message.room.phase, moveCount: (message.room.game as DouShouQiView | null)?.moveCount, lastMove: (message.room.game as DouShouQiView | null)?.lastMove }
+          : message.type === 'ready' ? { type: message.type } : message);
+        throw new Error(`${actionId} (${from}→${to}) 未确认：${JSON.stringify(recent)}`);
+      }
+    };
+    const driveLionToDen = async (prefix: string) => {
+      const lionPath = [55, 48, 41, 34, 27, 20, 13, 12, 11, 10, 3];
+      let lionFrom = 62;
+      let fillerFrom = 0;
+      for (let index = 0; index < lionPath.length; index += 1) {
+        const lionTo = lionPath[index]!;
+        await playFullMove(a, `${prefix}-red-${index}`, lionFrom, lionTo);
+        lionFrom = lionTo;
+        if (index === lionPath.length - 1) continue;
+        const fillerTo = fillerFrom === 0 ? 1 : 0;
+        await playFullMove(b, `${prefix}-blue-${index}`, fillerFrom, fillerTo);
+        fillerFrom = fillerTo;
+      }
+    };
+    await driveLionToDen('dsq-full');
+
+    const finalMessage = await a.waitForMessage((candidate) => {
+      if (candidate.type !== 'room') return false;
+      const game = candidate.room.game as DouShouQiView | null;
+      return candidate.room.phase === 'finished' && game?.id === 'dou-shou-qi' && game.phase === 'finished';
+    }).catch(() => {
+      const recent = a.messages.slice(-6).map((message) => message.type === 'room'
+        ? { type: message.type, phase: message.room.phase, moveCount: (message.room.game as DouShouQiView | null)?.moveCount, lastMove: (message.room.game as DouShouQiView | null)?.lastMove }
+        : message.type === 'ready' ? { type: message.type } : message);
+      throw new Error(`终局未同步：${JSON.stringify(recent)}`);
+    });
+    if (finalMessage.type !== 'room') throw new Error('斗兽棋终局消息缺失');
+    const final = finalMessage.room.game as DouShouQiView;
+    expect(final.winnerId).toBe(owner.playerId);
+    expect(final.winReason).toBe('den');
+    expect(final.board[3]?.id).toBe('0:lion');
+    const finalB = await awaitGame<DouShouQiView>(b, (game) => game.id === 'dou-shou-qi' && game.phase === 'finished');
+    expect(finalB.board).toEqual(final.board);
+
+    await act(b, 'dsq-full-again-denied', { type: 'play-again' }, 'OWNER_ONLY');
+    await act(a, 'dsq-full-again', { type: 'play-again' });
+    const again = await awaitGame<DouShouQiView>(b, (game) => game.id === 'dou-shou-qi' && game.phase === 'playing' && game.moveCount === 0 && game.winnerId === null);
+    expect(again.board.filter((piece) => piece !== null)).toHaveLength(16);
+    expect(again.turnSeat).toBe(0);
+
+    // 再来一局会进入 playing；再完成一场后才允许房间级 end-game。
+    await playFullMove(a, 'dsq-second-000', 48, 47);
+    await playFullMove(b, 'dsq-second-001', 20, 19);
+    await driveLionToDen('dsq-second');
+    await a.waitForMessage((candidate) => candidate.type === 'room' && candidate.room.version > finalMessage.room.version && candidate.room.phase === 'finished');
+    a.send({ type: 'end-game', actionId: 'dsq-full-end' });
+    const lobby = await a.waitForMessage((candidate) => candidate.type === 'room' && candidate.room.phase === 'lobby' && candidate.room.game === null);
+    expect(lobby.type).toBe('room');
   });
 });
