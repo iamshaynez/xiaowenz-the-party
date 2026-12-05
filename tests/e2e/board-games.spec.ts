@@ -320,6 +320,12 @@ async function playDouShouQiFallbackMove(page: Page, from: number, to: number, f
   else await expect(board).toHaveAttribute('data-turn-seat', beforeSeat === '0' ? '1' : '0', { timeout: 10_000 });
 }
 
+async function setDouShouQiRenderingPaused(page: Page, paused: boolean) {
+  await page.evaluate((value) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+  }, paused);
+}
+
 async function loseDouShouQiWebGL(page: Page) {
   return page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="dou-shou-qi-canvas"]');
@@ -385,6 +391,8 @@ test('斗兽棋：真实 3D 双浏览器跳河吃子、完整入穴与重开', a
     await owner.page.mouse.click(to.x, to.y);
     await expect(host(owner.page)).toHaveAttribute('data-turn-seat', '1');
 
+    // 软件 GPU 只暂停非视觉阶段；React/网络/输入仍运行，避免测试操作本身耗尽回合计时。
+    await setDouShouQiRenderingPaused(owner.page, true);
     await playDouShouQiFallbackMove(second.page, 0, 1);
     await driveLionToDen();
     for (const page of [owner.page, second.page]) {
@@ -392,6 +400,7 @@ test('斗兽棋：真实 3D 双浏览器跳河吃子、完整入穴与重开', a
     }
     await expect(host(owner.page)).toHaveAttribute('data-piece-count', '15');
     await expect(second.page.locator('[data-testid="dsq-piece"]')).toHaveCount(15);
+    await setDouShouQiRenderingPaused(owner.page, false);
     await owner.page.waitForTimeout(900);
     await owner.page.screenshot({ path: 'artifacts/dou-shou-qi-3d-result.png', animations: 'disabled' });
 
@@ -401,6 +410,7 @@ test('斗兽棋：真实 3D 双浏览器跳河吃子、完整入穴与重开', a
     await expect(second.page.getByTestId('dsq-board')).toHaveAttribute('data-phase', 'playing');
     await expect(second.page.locator('[data-testid="dsq-piece"]')).toHaveCount(16);
 
+    await setDouShouQiRenderingPaused(owner.page, true);
     await playDouShouQi3DMove(owner.page, 48, 41);
     await playDouShouQiFallbackMove(second.page, 0, 1);
     await driveLionToDen();
@@ -462,6 +472,7 @@ test('斗兽棋：真实跳河吃子动画录屏采样', async ({ browser }) => 
     await expectCanvasRunning(second.page, 'dou-shou-qi-canvas');
     expect(await loseDouShouQiWebGL(second.page)).toBe(true);
     await expect(second.page.getByTestId('dsq-board')).toBeVisible();
+    await setDouShouQiRenderingPaused(owner.page, true);
     await playDouShouQi3DMove(owner.page, 48, 41);
     await playDouShouQiFallbackMove(second.page, 0, 1);
     const path = [55, 48, 47, 19, 18];
@@ -469,6 +480,7 @@ test('斗兽棋：真实跳河吃子动画录屏采样', async ({ browser }) => 
     let fillerFrom = 1;
     for (let index = 0; index < path.length; index += 1) {
       const to = path[index]!;
+      if (index === path.length - 1) await setDouShouQiRenderingPaused(owner.page, false);
       await playDouShouQi3DMove(owner.page, lionFrom, to);
       lionFrom = to;
       if (index === path.length - 1) continue;
