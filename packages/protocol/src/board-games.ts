@@ -68,3 +68,15 @@ export const texasHoldemActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('next-hand') }).strict(),
   z.object({ type: z.literal('play-again') }).strict(),
 ]);
+
+// ---------------------------------------------------------------------------
+// 斗兽棋：7 列 × 9 行，按固定棋盘索引提交起终点；动物、等级与结果由服务端判定。
+// ---------------------------------------------------------------------------
+export const DOU_SHOU_QI_COLUMNS = 7;
+export const DOU_SHOU_QI_ROWS = 9;
+export const DOU_SHOU_QI_CELL_COUNT = DOU_SHOU_QI_COLUMNS * DOU_SHOU_QI_ROWS;
+const douShouQiCellSchema = z.number().int().min(0).max(DOU_SHOU_QI_CELL_COUNT - 1);
+export const douShouQiActionSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('move-animal'), from: douShouQiCellSchema, to: douShouQiCellSchema }).strict(),
+  z.object({ type: z.literal('play-again') }).strict(),
+]);

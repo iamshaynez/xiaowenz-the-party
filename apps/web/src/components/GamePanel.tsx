@@ -8,6 +8,7 @@ const GomokuPanel = lazy(() => import('./gomoku/GomokuPanel').then((module) => (
 const LudoPanel = lazy(() => import('./ludo/LudoPanel').then((module) => ({ default: module.LudoPanel })));
 const DouDizhuPanel = lazy(() => import('./dou-dizhu/DouDizhuPanel').then((module) => ({ default: module.DouDizhuPanel })));
 const TexasHoldemPanel = lazy(() => import('./texas-holdem/TexasHoldemPanel').then((module) => ({ default: module.TexasHoldemPanel })));
+const DouShouQiPanel = lazy(() => import('./dou-shou-qi/DouShouQiPanel').then((module) => ({ default: module.DouShouQiPanel })));
 
 const tableLoading = (label: string) => (
   <main className="loading-page"><span className="bt-loading-chip">🂡</span><p>{label}</p></main>
@@ -28,6 +29,8 @@ export function GamePanel(props: GamePanelProps) {
       return <Suspense fallback={tableLoading('正在洗牌…')}><DouDizhuPanel {...props} /></Suspense>;
     case 'texas-holdem':
       return <Suspense fallback={tableLoading('正在码放筹码…')}><TexasHoldemPanel {...props} /></Suspense>;
+    case 'dou-shou-qi':
+      return <Suspense fallback={tableLoading('正在唤醒森林动物…')}><DouShouQiPanel {...props} /></Suspense>;
     case 'most-likely':
       return <MostLikelyPanel {...props} />;
     default:

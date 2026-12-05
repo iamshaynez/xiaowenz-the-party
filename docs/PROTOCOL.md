@@ -50,7 +50,7 @@
 { "type": "authenticate", "sessionId": "s_…", "resumeToken": "rt_…" }
 ```
 
-开局（`gameId` 取 `most-likely`、`piggy-bank`、`monster-car`、`gomoku`、`ludo`、`dou-dizhu` 或 `texas-holdem`；轮数在 1–8 间，具体可选值由各游戏决定，如「存钱罐」支持 4/6/8，「怪兽汽车」「飞行棋」只接受 1）：
+开局（`gameId` 取 `most-likely`、`piggy-bank`、`monster-car`、`gomoku`、`ludo`、`dou-dizhu`、`texas-holdem` 或 `dou-shou-qi`；轮数在 1–8 间，具体可选值由各游戏决定，如「存钱罐」支持 4/6/8，「怪兽汽车」「飞行棋」「斗兽棋」只接受 1）：
 
 ```json
 { "type": "start-game", "actionId": "web-uuid", "gameId": "most-likely", "rounds": 3 }
@@ -113,7 +113,7 @@
 
 当前五槽各八款、共 40 个合法 ID。此次扩展保留全部旧 ID 及其数组顺序，只在各槽末尾追加新 ID；`monster-car` 游戏版本和房间快照 `schemaVersion` 都保持 1。旧版本 1 build/plan 快照因此仍可恢复，且不需要新增协议字段；包含新 ID 的快照不能回滚给只认识旧 20 款的实现。四款一页的货架、指针旋转、本地“惊喜一下”、ShowPlan、身份旗、故事/天气/社交/相机和循环合影都不新增动作或消息，也不改变以上版本兼容承诺。
 
-## 棋牌室四款游戏
+## 棋牌室五款游戏
 
 ### 通用牌号编码
 
@@ -171,7 +171,20 @@
 
 **私密性**：`ownCards` 只包含本人底牌；座位数据不含任何牌面字段；`revealed` 只在摊牌出现且仅覆盖未弃牌者，弃牌收池不亮牌。
 
-四款游戏的 `next-hand` / `next-board` 都是房主提前推进的快捷动作（等待期会自动推进），`play-again` 仅房主在整场 `finished` 可用并全新开局。
+### 斗兽棋（dou-shou-qi，2 人，rounds 固定 1）
+
+```json
+{ "type": "game-action", "actionId": "web-uuid", "action": { "type": "move-animal", "from": 48, "to": 47 } }
+{ "type": "game-action", "actionId": "web-uuid", "action": { "type": "play-again" } }
+```
+
+`from` / `to` 是 0–62 的严格整数索引，`index = y * 7 + x`，左上角为 0；动物、等级、回合、吃子和结果都不能由客户端提交。座位 0 为红方、初始在下方并先行，座位 1 为蓝方、初始在上方。前端可将坐标旋转 180° 让己方在下方，但提交前必须换回上述规范索引。
+
+标准等级为象 8、狮 7、虎 6、豹 5、狼 4、犬 3、猫 2、鼠 1。普通动物正交走一格，可吃同级或低等级敌棋；岸上鼠可吃象，象不能吃鼠。只有鼠能入河，水陆之间不能直接吃子，水中鼠可互吃但不能上岸吃象。狮、虎均可横/纵跳过完整河流，路径中任意一方的鼠都会阻挡，落点仍执行吃子校验。六个陷阱把进入其中的敌棋等级压为 0，离开后恢复；己方兽穴禁入。进入敌穴（`winReason: "den"`）、全歼（`"elimination"`）或让对方无合法着法（`"no-move"`）获胜。
+
+每回合 60 秒，超时由服务端按起点、终点索引升序执行第一步合法着法；无合法着法则直接结算。公开视图含固定 `seats`、`board`、`turnSeat`、`lastMove`、`moveCount`、`deadlineAt`、`winnerId` 与 `winReason`，参与者与旁观者看到相同棋盘，没有私密字段。游戏版本为 1，状态可 JSON 快照恢复；`play-again` 仅房主在 `finished` 可用并完整重置棋盘。
+
+`next-hand` / `next-board` 是相应游戏供房主提前推进的快捷动作（等待期会自动推进），五款棋牌游戏的 `play-again` 均仅房主在整场 `finished` 可用并全新开局。
 
 离开与 ping：
 

@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { RoomView } from '@party/protocol';
-import type { DouDizhuView, GomokuView, HoldemView, LudoView } from '@party/games';
+import type { DouDizhuView, DouShouQiView, GomokuView, HoldemView, LudoView } from '@party/games';
+import { douShouQiGame } from '@party/games';
 import { GamePanel } from '../../apps/web/src/components/GamePanel';
 
 // 3D 画布在 jsdom 中不可运行；用轻量桩替换，仅保留失败回调以便测试 DOM 降级。
@@ -372,6 +373,49 @@ describe('德州扑克面板', () => {
     };
     renderPanel(finished, 'p2');
     expect(await screen.findByText(/小文 拿下冠军/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /再来一局/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('斗兽棋面板', () => {
+  const initial = douShouQiGame.view(douShouQiGame.create({
+    playerIds: ['owner', 'p2'], rounds: 1, now: Date.now(), rng: () => 0,
+  }), 'owner') as DouShouQiView;
+
+  it('显示森林绘本棋盘、双方剩余棋子并通过 GamePanel 提交走子', async () => {
+    const user = userEvent.setup();
+    const { onAction } = renderPanel(initial, 'owner');
+    expect(await screen.findByText(/轮到你了 · 点选动物/)).toBeInTheDocument();
+    expect(screen.getByTestId('dsq-seat-0')).toHaveTextContent('剩 8');
+    const from = screen.getByRole('button', { name: /第 7 行第 7 列.*红方鼠/ });
+    await user.click(from);
+    await user.click(screen.getByRole('button', { name: /第 7 行第 6 列.*合法落点/ }));
+    expect(onAction).toHaveBeenCalledWith({ type: 'move-animal', from: 48, to: 47 });
+  });
+
+  it('规则说明可见，终局支持再来一局与换个游戏', async () => {
+    const user = userEvent.setup();
+    const finished: DouShouQiView = {
+      ...initial,
+      phase: 'finished',
+      turnSeat: null,
+      deadlineAt: null,
+      winnerId: 'owner',
+      winReason: 'den',
+    };
+    const { onAction, onEndGame } = renderPanel(finished, 'owner');
+    expect(await screen.findByRole('heading', { name: /小文 获胜/ })).toBeInTheDocument();
+    expect(screen.getByText(/红方穿过森林/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /再来一局/ }));
+    expect(onAction).toHaveBeenCalledWith({ type: 'play-again' });
+    await user.click(screen.getByRole('button', { name: '换个游戏' }));
+    expect(onEndGame).toHaveBeenCalled();
+  });
+
+  it('非房主终局只等待，不显示房间管理按钮', async () => {
+    const finished: DouShouQiView = { ...initial, phase: 'finished', turnSeat: null, deadlineAt: null, winnerId: 'owner', winReason: 'elimination' };
+    renderPanel(finished, 'p2');
+    expect(await screen.findByText(/等房主决定下一局/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /再来一局/ })).not.toBeInTheDocument();
   });
 });
