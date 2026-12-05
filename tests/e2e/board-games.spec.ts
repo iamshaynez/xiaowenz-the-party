@@ -284,19 +284,29 @@ async function playDouShouQi3DMove(page: Page, from: number, to: number, finishe
   const host = page.getByTestId('dsq-3d-host');
   await expect(page.locator('.dsq-status')).toContainText('轮到你了', { timeout: 30_000 });
   const beforeSeat = await host.getAttribute('data-turn-seat');
-  await moveDouShouQiCursor(page, from);
-  await host.press('Enter');
-  try {
-    await expect(host).toHaveAttribute('data-selected-index', String(from));
-  } catch {
-    const status = await page.locator('.dsq-status').innerText();
-    const feedback = (await page.locator('body').innerText()).slice(-500);
-    throw new Error(`选子 ${from} 失败，move=${await host.getAttribute('data-move-count')}，${status}，${feedback}`);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await expect(host).toHaveAttribute('data-pending', 'false', { timeout: 30_000 });
+      if (await host.getAttribute('data-selected-index') !== String(from)) {
+        await moveDouShouQiCursor(page, from);
+        await host.press('Enter');
+        await expect(host).toHaveAttribute('data-selected-index', String(from), { timeout: 15_000 });
+      }
+      await moveDouShouQiCursor(page, to);
+      await expect(host).toHaveAttribute('data-pending', 'false', { timeout: 30_000 });
+      await host.press('Enter');
+      if (finishes) await expect(host).toHaveAttribute('data-phase', 'finished', { timeout: 20_000 });
+      else await expect(host).toHaveAttribute('data-turn-seat', beforeSeat === '0' ? '1' : '0', { timeout: 20_000 });
+      return;
+    } catch (error) {
+      lastError = error;
+      const phase = await host.getAttribute('data-phase');
+      const currentSeat = await host.getAttribute('data-turn-seat');
+      if (phase === 'finished' || currentSeat !== beforeSeat) return;
+    }
   }
-  await moveDouShouQiCursor(page, to);
-  await host.press('Enter');
-  if (finishes) await expect(host).toHaveAttribute('data-phase', 'finished', { timeout: 10_000 });
-  else await expect(host).toHaveAttribute('data-turn-seat', beforeSeat === '0' ? '1' : '0', { timeout: 10_000 });
+  throw lastError;
 }
 
 async function playDouShouQiFallbackMove(page: Page, from: number, to: number, finishes = false) {

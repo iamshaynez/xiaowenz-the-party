@@ -185,6 +185,7 @@ export function DouShouQiCanvas({ game, playerId, pending, onMove, onFailure }: 
         data-turn-seat={game.turnSeat ?? ''}
         data-phase={game.phase}
         data-move-count={game.moveCount}
+        data-pending={pending}
         data-cursor-index={cursor}
         data-selected-index={selected ?? ''}
         data-camera-interacted="false"
